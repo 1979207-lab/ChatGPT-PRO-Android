@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class ProviderMode { FREE, OPENAI }
+internal enum class ProviderMode { FREE, OPENAI }
 internal data class ChatMessage(val role: String, val text: String, val imageData: String? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +59,10 @@ private fun ChatGPTProApp() {
     var message by remember { mutableStateOf("") }
     var showSettings by remember { mutableStateOf(false) }
     var showProjects by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
+    var showReminder by remember { mutableStateOf(false) }
+    var reminderTitle by remember { mutableStateOf("") }
+    var reminderMinutes by remember { mutableStateOf("30") }
     var newProjectName by remember { mutableStateOf("") }
     var project by remember { mutableStateOf(LocalChatStore.loadProject(context)) }
     var projects by remember { mutableStateOf(LocalChatStore.loadProjects(context)) }
@@ -89,7 +93,7 @@ private fun ChatGPTProApp() {
     val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) scope.launch {
             try {
-                val text = withContext(Dispatchers.IO) { DocumentReader.read(context, uri) }
+                val text = withContext(Dispatchers.IO) { ExtendedDocumentReader.read(context, uri) }
                 pendingDocument = text
                 status = "Документ загружен. Его текст будет добавлен к следующему сообщению."
             } catch (e: Exception) { status = "Ошибка чтения документа: " + (e.message ?: "") }
@@ -102,6 +106,26 @@ private fun ChatGPTProApp() {
                 withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(content.toByteArray(Charsets.UTF_8)) } }
                 status = "Переписка экспортирована."
             } catch (e: Exception) { status = "Не удалось экспортировать: " + (e.message ?: "") }
+        }
+    }
+    val backupExportPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val data = ChatBackup.export(context)
+                withContext(Dispatchers.IO) { context.contentResolver.openOutputStream(uri)?.use { it.write(data.toByteArray(Charsets.UTF_8)) } }
+            }.onSuccess { status = "Резервная копия сохранена." }.onFailure { status = "Ошибка резервного копирования: " + it.message }
+        }
+    }
+    val backupImportPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            runCatching {
+                val data = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: error("Файл недоступен") }
+                ChatBackup.import(context, data)
+            }.onSuccess { count ->
+                projects = LocalChatStore.loadProjects(context)
+                messages = LocalChatStore.loadProjectMessages(context, project)
+                status = "Импортировано проектов: " + count
+            }.onFailure { status = "Ошибка импорта: " + it.message }
         }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -133,7 +157,7 @@ private fun ChatGPTProApp() {
                 var contextHistory = history
                 if (searchEnabled) {
                     val q = userMessage.text
-                    val results = withContext(Dispatchers.IO) { WebSearch.search(q) }
+                    val results = withContext(Dispatchers.IO) { ExtendedWebSearch.search(q) }
                     contextHistory = history.dropLast(1) + userMessage.copy(text = userMessage.text + "\n\nРезультаты поиска (DuckDuckGo):\n" + results)
                     status = "Поиск выполнен, формирую ответ с источниками…"
                 }
@@ -180,6 +204,7 @@ private fun ChatGPTProApp() {
                     actions = {
                         IconButton(onClick = { showProjects = true }) { Icon(Icons.Default.FolderOpen, "Проекты и история") }
                         IconButton(onClick = { exportPicker.launch("ChatGPT-PRO-chat.txt") }) { Icon(Icons.Default.FileDownload, "Экспорт переписки") }
+                        IconButton(onClick = { showTools = true }) { Icon(Icons.Default.Build, "Дополнительные функции") }
                         IconButton(onClick = { showSettings = true }) { Icon(Icons.Default.Settings, "Настройки") }
                         IconButton(onClick = { dark = !dark }) { Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Тема") }
                     }
@@ -190,7 +215,7 @@ private fun ChatGPTProApp() {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(onClick = { imagePicker.launch("image/*") }, enabled = !busy) { Icon(Icons.Default.Image, "Прикрепить фото") }
-                            IconButton(onClick = { documentPicker.launch(arrayOf("application/pdf", "text/plain")) }, enabled = !busy) { Icon(Icons.Default.AttachFile, "Прикрепить PDF или TXT") }
+                            IconButton(onClick = { documentPicker.launch(arrayOf("application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) }, enabled = !busy) { Icon(Icons.Default.AttachFile, "Прикрепить PDF или TXT") }
                             IconButton(onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !busy) { Icon(Icons.Default.Mic, "Голосовой ввод") }
                             IconButton(onClick = {
                                 speakAnswers = !speakAnswers
@@ -307,6 +332,71 @@ private fun ChatGPTProApp() {
             }
         }
 
+        if (showTools) AlertDialog(
+            onDismissRequest = { showTools = false },
+            title = { Text("Дополнительные возможности") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Сравнение двух провайдеров выполняет одинаковый запрос через Groq и OpenAI. Для этого нужны оба ключа.")
+                    TextButton(onClick = {
+                        val last = messages.lastOrNull { it.role == "user" }
+                        if (last == null) status = "Сначала отправь вопрос."
+                        else {
+                            showTools = false; busy = true; status = "Сравниваю ответы двух провайдеров…"
+                            scope.launch {
+                                val result = withContext(Dispatchers.IO) { ModelComparison.compare(freeKey, openAiKey, listOf(last), assistantMemory) }
+                                val updated = messages + ChatMessage("assistant", result)
+                                messages = updated; LocalChatStore.saveProjectMessages(context, project, updated)
+                                busy = false; status = "Сравнение готово."
+                            }
+                        }
+                    }) { Text("Сравнить ответы Groq и OpenAI") }
+                    TextButton(onClick = { showTools = false; backupExportPicker.launch("ChatGPT-PRO-backup.json") }) { Text("Создать резервную копию") }
+                    TextButton(onClick = { showTools = false; backupImportPicker.launch(arrayOf("application/json", "text/*")) }) { Text("Восстановить резервную копию") }
+                    TextButton(onClick = { showTools = false; showReminder = true }) { Text("Создать напоминание") }
+                    TextButton(onClick = {
+                        showTools = false
+                        val image = pendingImage
+                        val prompt = message.trim()
+                        if (image == null) status = "Сначала прикрепи фото, затем напиши, что изменить."
+                        else if (openAiKey.isBlank()) status = "Для редактирования нужен OpenAI API-ключ."
+                        else if (prompt.isBlank()) status = "Напиши, что нужно изменить на фотографии."
+                        else {
+                            busy = true; pendingImage = null; message = ""; status = "Редактирую изображение…"
+                            scope.launch {
+                                runCatching { withContext(Dispatchers.IO) { ImageEditor.edit(openAiKey, image, prompt) } }
+                                    .onSuccess { edited ->
+                                        val updated = messages + ChatMessage("assistant", "Изображение отредактировано.", edited)
+                                        messages = updated; LocalChatStore.saveProjectMessages(context, project, updated); status = "Редактирование завершено."
+                                    }.onFailure { status = "Ошибка редактирования: " + it.message }
+                                busy = false
+                            }
+                        }
+                    }) { Text("Редактировать прикреплённое фото") }
+                    Text("Синхронизация между устройствами пока требует защищённого серверного хранилища; локальная резервная копия уже доступна.")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showTools = false }) { Text("Закрыть") } }
+        )
+        if (showReminder) AlertDialog(
+            onDismissRequest = { showReminder = false },
+            title = { Text("Новое напоминание") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = reminderTitle, onValueChange = { reminderTitle = it }, label = { Text("Что напомнить") }, singleLine = true)
+                    OutlinedTextField(value = reminderMinutes, onValueChange = { reminderMinutes = it.filter(Char::isDigit).take(5) }, label = { Text("Через сколько минут") }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching { ReminderScheduler.schedule(context, reminderTitle.ifBlank { "Напоминание" }, reminderMinutes.toInt()) }
+                        .onSuccess { status = "Напоминание запланировано." }
+                        .onFailure { status = "Не удалось создать напоминание: " + it.message }
+                    showReminder = false
+                }) { Text("Запланировать") }
+            },
+            dismissButton = { TextButton(onClick = { showReminder = false }) { Text("Отмена") } }
+        )
         if (showSettings) ProviderSettingsDialog(
             dark = dark, freeKey = freeKey, openAiKey = openAiKey, speakAnswers = speakAnswers,
             onFreeKeyChange = { freeKey = it }, onOpenAiKeyChange = { openAiKey = it },
@@ -415,7 +505,7 @@ private fun ProviderSettingsDialog(
     )
 }
 
-private object ProviderApi {
+internal object ProviderApi {
     fun ask(mode: ProviderMode, apiKey: String, history: List<ChatMessage>, memory: String = ""): String {
         val endpoint: String
         val model: String
