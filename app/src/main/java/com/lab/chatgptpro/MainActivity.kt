@@ -63,6 +63,7 @@ private fun ChatGPTProApp() {
     var showReminder by remember { mutableStateOf(false) }
     var reminderTitle by remember { mutableStateOf("") }
     var reminderMinutes by remember { mutableStateOf("30") }
+    var reminderPermissionPending by remember { mutableStateOf(false) }
     var newProjectName by remember { mutableStateOf("") }
     var project by remember { mutableStateOf(LocalChatStore.loadProject(context)) }
     var projects by remember { mutableStateOf(LocalChatStore.loadProjects(context)) }
@@ -127,6 +128,14 @@ private fun ChatGPTProApp() {
                 status = "Импортировано проектов: " + count
             }.onFailure { status = "Ошибка импорта: " + it.message }
         }
+    }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted && reminderPermissionPending) {
+            runCatching { ReminderScheduler.schedule(context, reminderTitle.ifBlank { "Напоминание" }, reminderMinutes.toInt()) }
+                .onSuccess { status = "Напоминание запланировано." }
+                .onFailure { status = "Не удалось создать напоминание: " + it.message }
+        } else if (!granted) status = "Без разрешения уведомлений напоминания не будут показываться."
+        reminderPermissionPending = false
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) {
@@ -390,7 +399,8 @@ private fun ChatGPTProApp() {
             confirmButton = {
                 TextButton(onClick = {
                     if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                        status = "Разреши уведомления в настройках Android, чтобы получать напоминания."
+                        reminderPermissionPending = true
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
                         runCatching { ReminderScheduler.schedule(context, reminderTitle.ifBlank { "Напоминание" }, reminderMinutes.toInt()) }
                             .onSuccess { status = "Напоминание запланировано." }
