@@ -6,6 +6,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.RecognitionListener
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.os.Bundle
 import android.graphics.BitmapFactory
 import android.util.Base64
@@ -66,6 +67,8 @@ private fun ChatGPTProApp() {
     var freeKey by remember { mutableStateOf(SecureStore.get(context, "free_key")) }
     var openAiKey by remember { mutableStateOf(SecureStore.get(context, "openai_key")) }
     var speakAnswers by remember { mutableStateOf(context.getSharedPreferences("chat_preferences", 0).getBoolean("speak_answers", true)) }
+    var voiceDialogMode by remember { mutableStateOf(false) }
+    var voiceSendRequested by remember { mutableStateOf(false) }
     var assistantMemory by remember { mutableStateOf(context.getSharedPreferences("chat_preferences", 0).getString("assistant_memory", "") ?: "") }
     var pendingImage by remember { mutableStateOf<String?>(null) }
     var pendingDocument by remember { mutableStateOf("") }
@@ -102,8 +105,10 @@ private fun ChatGPTProApp() {
         }
     }
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) startSpeechRecognition(context) { recognized -> message = (message + " " + recognized).trim() }
-        else status = "Для голосового ввода нужно разрешение на микрофон."
+        if (granted) {
+            if (voiceDialogMode) startSpeechRecognition(context) { recognized -> message = recognized; voiceSendRequested = true }
+            else startSpeechRecognition(context) { recognized -> message = (message + " " + recognized).trim() }
+        } else { voiceDialogMode = false; status = "Для голосового ввода нужно разрешение на микрофон." }
     }
 
     val tts = remember { TextToSpeech(context) {} }
@@ -139,10 +144,28 @@ private fun ChatGPTProApp() {
                 status = "Готово"
                 if (speakAnswers) {
                     tts.language = Locale.getDefault()
+                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {}
+                        override fun onError(utteranceId: String?) {
+                            if (voiceDialogMode) startSpeechRecognition(context) { recognized -> message = recognized; voiceSendRequested = true }
+                        }
+                        override fun onDone(utteranceId: String?) {
+                            if (voiceDialogMode) startSpeechRecognition(context) { recognized -> message = recognized; voiceSendRequested = true }
+                        }
+                    })
                     tts.speak(answer, TextToSpeech.QUEUE_FLUSH, null, "chat-answer")
+                } else if (voiceDialogMode) {
+                    startSpeechRecognition(context) { recognized -> message = recognized; voiceSendRequested = true }
                 }
             } catch (e: Exception) { status = "Ошибка: " + (e.message ?: "не удалось связаться с провайдером") }
             finally { busy = false }
+        }
+    }
+
+    LaunchedEffect(voiceSendRequested) {
+        if (voiceSendRequested) {
+            voiceSendRequested = false
+            if (voiceDialogMode) sendMessage()
         }
     }
 
@@ -169,6 +192,25 @@ private fun ChatGPTProApp() {
                             IconButton(onClick = { imagePicker.launch("image/*") }, enabled = !busy) { Icon(Icons.Default.Image, "Прикрепить фото") }
                             IconButton(onClick = { documentPicker.launch(arrayOf("application/pdf", "text/plain")) }, enabled = !busy) { Icon(Icons.Default.AttachFile, "Прикрепить PDF или TXT") }
                             IconButton(onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) }, enabled = !busy) { Icon(Icons.Default.Mic, "Голосовой ввод") }
+                            IconButton(onClick = {
+                                speakAnswers = !speakAnswers
+                                context.getSharedPreferences("chat_preferences", 0).edit().putBoolean("speak_answers", speakAnswers).apply()
+                                SecureStore.put(context, "speak_answers", speakAnswers.toString())
+                                if (!speakAnswers) tts.stop()
+                                status = if (speakAnswers) "Озвучивание ответов включено." else "Озвучивание ответов выключено."
+                            }) { Icon(if (speakAnswers) Icons.Default.VolumeUp else Icons.Default.VolumeOff, if (speakAnswers) "Выключить озвучивание" else "Включить озвучивание") }
+                            IconButton(onClick = {
+                                if (voiceDialogMode) {
+                                    voiceDialogMode = false
+                                    voiceSendRequested = false
+                                    tts.stop()
+                                    status = "Голосовой диалог остановлен."
+                                } else {
+                                    voiceDialogMode = true
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    status = "Голосовой диалог включён. Говорите после сигнала."
+                                }
+                            }, enabled = !busy) { Icon(if (voiceDialogMode) Icons.Default.StopCircle else Icons.Default.RecordVoiceOver, if (voiceDialogMode) "Остановить голосовой диалог" else "Начать голосовой диалог", tint = if (voiceDialogMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
                             IconButton(onClick = { searchEnabled = !searchEnabled }, enabled = !busy) { Icon(Icons.Default.TravelExplore, "Поиск в интернете", tint = if (searchEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) }
                             IconButton(onClick = {
                                 if (openAiKey.isBlank()) status = "Для генерации изображения нужен OpenAI API-ключ."
