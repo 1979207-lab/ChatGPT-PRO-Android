@@ -15,6 +15,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -221,7 +223,7 @@ private fun ChatGPTProApp() {
             },
             bottomBar = {
                 Surface(tonalElevation = 3.dp) {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             IconButton(onClick = { imagePicker.launch("image/*") }, enabled = !busy) { Icon(Icons.Default.Image, "Прикрепить фото") }
                             IconButton(onClick = { documentPicker.launch(arrayOf("application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) }, enabled = !busy) { Icon(Icons.Default.AttachFile, "Прикрепить PDF или TXT") }
@@ -278,8 +280,8 @@ private fun ChatGPTProApp() {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 OutlinedTextField(
                                     value = message, onValueChange = { message = it },
-                                    modifier = Modifier.weight(1f), placeholder = { Text("Сообщение…") },
-                                    shape = RoundedCornerShape(24.dp), maxLines = 5, enabled = !busy
+                                    modifier = Modifier.weight(1f).heightIn(min = 46.dp, max = 60.dp), placeholder = { Text("Сообщение…") },
+                                    shape = RoundedCornerShape(20.dp), maxLines = 2, enabled = !busy
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 FilledIconButton(enabled = !busy && (message.isNotBlank() || pendingImage != null), onClick = { sendMessage() }) {
@@ -345,7 +347,7 @@ private fun ChatGPTProApp() {
             onDismissRequest = { showTools = false },
             title = { Text("Дополнительные возможности") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Сравнение двух провайдеров выполняет одинаковый запрос через Groq и OpenAI. Для этого нужны оба ключа.")
                     TextButton(onClick = {
                         val last = messages.lastOrNull { it.role == "user" }
