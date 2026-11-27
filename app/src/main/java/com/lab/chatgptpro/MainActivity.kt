@@ -181,7 +181,9 @@ private fun ChatGPTProApp() {
                                             try {
                                                 val b64 = withContext(Dispatchers.IO) { ImageGenerator.generate(openAiKey, prompt) }
                                                 val updated = messages + ChatMessage("user", "Создать изображение: " + prompt) + ChatMessage("assistant", "Изображение создано.", b64)
-                                                messages = updated; LocalChatStore.saveProjectMessages(context, project, updated); status = "Изображение готово."
+                                                messages = updated
+                                                LocalChatStore.saveProjectMessages(context, project, updated)
+                                                status = "Изображение готово."
                                             } catch (e: Exception) { status = "Ошибка генерации: " + (e.message ?: "") }
                                             finally { busy = false }
                                         }
@@ -191,24 +193,23 @@ private fun ChatGPTProApp() {
                             if (pendingImage != null) Text("Фото ✓", style = MaterialTheme.typography.labelSmall)
                             if (pendingDocument.isNotBlank()) Text("Файл ✓", style = MaterialTheme.typography.labelSmall)
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth()) {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 listOf("Объясни проще", "Сократи", "Подробно", "Напиши код").forEach { command ->
                                     AssistChip(onClick = { message = (message + " " + command).trim() }, label = { Text(command) })
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                            OutlinedTextField(
-                                value = message, onValueChange = { message = it },
-                                modifier = Modifier.weight(1f), placeholder = { Text("Сообщение…") },
-                                shape = RoundedCornerShape(24.dp), maxLines = 5, enabled = !busy
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            FilledIconButton(enabled = !busy && (message.isNotBlank() || pendingImage != null), onClick = { sendMessage() }) {
-                                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                else Icon(Icons.Default.Send, "Отправить")
-                            }
+                                OutlinedTextField(
+                                    value = message, onValueChange = { message = it },
+                                    modifier = Modifier.weight(1f), placeholder = { Text("Сообщение…") },
+                                    shape = RoundedCornerShape(24.dp), maxLines = 5, enabled = !busy
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                FilledIconButton(enabled = !busy && (message.isNotBlank() || pendingImage != null), onClick = { sendMessage() }) {
+                                    if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                                    else Icon(Icons.Default.Send, "Отправить")
+                                }
                             }
                         }
                     }
