@@ -389,9 +389,13 @@ private fun ChatGPTProApp() {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    runCatching { ReminderScheduler.schedule(context, reminderTitle.ifBlank { "Напоминание" }, reminderMinutes.toInt()) }
-                        .onSuccess { status = "Напоминание запланировано." }
-                        .onFailure { status = "Не удалось создать напоминание: " + it.message }
+                    if (android.os.Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        status = "Разреши уведомления в настройках Android, чтобы получать напоминания."
+                    } else {
+                        runCatching { ReminderScheduler.schedule(context, reminderTitle.ifBlank { "Напоминание" }, reminderMinutes.toInt()) }
+                            .onSuccess { status = "Напоминание запланировано." }
+                            .onFailure { status = "Не удалось создать напоминание: " + it.message }
+                    }
                     showReminder = false
                 }) { Text("Запланировать") }
             },
