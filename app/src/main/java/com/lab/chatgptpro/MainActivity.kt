@@ -2,6 +2,9 @@ package com.lab.chatgptpro
 
 import android.Manifest
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.RecognitionListener
@@ -17,6 +20,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -46,6 +50,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent { ChatGPTProApp() }
     }
+}
+
+private fun extractCodeBlocks(text: String): List<String> =
+    Regex("```(?:[\\w+#.-]+)?\\s*([\\s\\S]*?)```")
+        .findAll(text)
+        .map { it.groupValues[1].trim() }
+        .filter { it.isNotBlank() }
+        .toList()
+
+private fun copyChatText(context: Context, label: String, text: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
 internal enum class ProviderMode { FREE, OPENAI }
@@ -317,14 +333,38 @@ private fun ChatGPTProApp() {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
                         Surface(color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(0.92f)) {
                             Column(Modifier.padding(12.dp)) {
-                                if (item.text.isNotBlank()) Text(item.text)
+                                if (item.text.isNotBlank()) SelectionContainer { Text(item.text) }
                                 if (mine) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = { message = item.text }) { Icon(Icons.Default.Edit, null); Spacer(Modifier.width(4.dp)); Text("Изменить и отправить заново") } }
                                 item.imageData?.let { encoded ->
                                     val bitmap = remember(encoded) { try { BitmapFactory.decodeByteArray(Base64.decode(encoded, Base64.DEFAULT), 0, Base64.decode(encoded, Base64.DEFAULT).size)?.asImageBitmap() } catch (_: Exception) { null } }
                                     bitmap?.let { Image(it, null, Modifier.fillMaxWidth().heightIn(max = 260.dp)) }
                                 }
                                 if (!mine && item.role == "assistant") {
-                                    Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                    val codeBlocks = remember(item.text) { extractCodeBlocks(item.text) }
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        TextButton(onClick = {
+                                            copyChatText(context, "Ответ", item.text)
+                                            status = "Ответ скопирован."
+                                        }) {
+                                            Icon(Icons.Default.ContentCopy, "Копировать ответ")
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Копировать")
+                                        }
+                                        if (codeBlocks.isNotEmpty()) {
+                                            TextButton(onClick = {
+                                                copyChatText(context, "Код", codeBlocks.joinToString("\n\n"))
+                                                status = "Код скопирован."
+                                            }) {
+                                                Icon(Icons.Default.Code, "Копировать код")
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Код")
+                                            }
+                                        }
+                                        Spacer(Modifier.weight(1f))
                                         IconButton(onClick = { tts.speak(item.text, TextToSpeech.QUEUE_FLUSH, null, "chat-replay") }) { Icon(Icons.Default.VolumeUp, "Озвучить ответ") }
                                         IconButton(onClick = { message = "Продолжи предыдущий ответ более подробно." }) { Icon(Icons.Default.PlayArrow, "Продолжить ответ") }
                                         IconButton(onClick = { val lastQuestion = messages.lastOrNull { it.role == "user" }?.text.orEmpty(); message = "Предложи другой вариант ответа на вопрос: " + lastQuestion }) { Icon(Icons.Default.Refresh, "Другой вариант ответа") }
