@@ -65,7 +65,8 @@ private fun ChatGPTProApp() {
     var status by remember { mutableStateOf("Выбери режим и подключи провайдера в настройках.") }
     var freeKey by remember { mutableStateOf(SecureStore.get(context, "free_key")) }
     var openAiKey by remember { mutableStateOf(SecureStore.get(context, "openai_key")) }
-    var speakAnswers by remember { mutableStateOf(true) }
+    var speakAnswers by remember { mutableStateOf(context.getSharedPreferences("chat_preferences", 0).getBoolean("speak_answers", true)) }
+    var assistantMemory by remember { mutableStateOf(context.getSharedPreferences("chat_preferences", 0).getString("assistant_memory", "") ?: "") }
     var pendingImage by remember { mutableStateOf<String?>(null) }
     var pendingDocument by remember { mutableStateOf("") }
     var searchEnabled by remember { mutableStateOf(false) }
@@ -131,7 +132,7 @@ private fun ChatGPTProApp() {
                     contextHistory = history.dropLast(1) + userMessage.copy(text = userMessage.text + "\n\nРезультаты поиска (DuckDuckGo):\n" + results)
                     status = "Поиск выполнен, формирую ответ с источниками…"
                 }
-                val answer = withContext(Dispatchers.IO) { ProviderApi.ask(mode, key, contextHistory) }
+                val answer = withContext(Dispatchers.IO) { ProviderApi.ask(mode, key, contextHistory, assistantMemory) }
                 val updated = messages + ChatMessage("assistant", answer)
                 messages = updated
                 LocalChatStore.saveProjectMessages(context, project, updated)
@@ -191,6 +192,13 @@ private fun ChatGPTProApp() {
                             if (pendingDocument.isNotBlank()) Text("Файл ✓", style = MaterialTheme.typography.labelSmall)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.fillMaxWidth()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf("Объясни проще", "Сократи", "Подробно", "Напиши код").forEach { command ->
+                                    AssistChip(onClick = { message = (message + " " + command).trim() }, label = { Text(command) })
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                             OutlinedTextField(
                                 value = message, onValueChange = { message = it },
                                 modifier = Modifier.weight(1f), placeholder = { Text("Сообщение…") },
@@ -200,6 +208,7 @@ private fun ChatGPTProApp() {
                             FilledIconButton(enabled = !busy && (message.isNotBlank() || pendingImage != null), onClick = { sendMessage() }) {
                                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                                 else Icon(Icons.Default.Send, "Отправить")
+                            }
                             }
                         }
                     }
@@ -230,6 +239,7 @@ private fun ChatGPTProApp() {
                         Surface(color = if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth(0.92f)) {
                             Column(Modifier.padding(12.dp)) {
                                 if (item.text.isNotBlank()) Text(item.text)
+                                if (mine) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { TextButton(onClick = { message = item.text }) { Icon(Icons.Default.Edit, null); Spacer(Modifier.width(4.dp)); Text("Изменить и отправить заново") } }
                                 item.imageData?.let { encoded ->
                                     val bitmap = remember(encoded) { try { BitmapFactory.decodeByteArray(Base64.decode(encoded, Base64.DEFAULT), 0, Base64.decode(encoded, Base64.DEFAULT).size)?.asImageBitmap() } catch (_: Exception) { null } }
                                     bitmap?.let { Image(it, null, Modifier.fillMaxWidth().heightIn(max = 260.dp)) }
@@ -237,6 +247,8 @@ private fun ChatGPTProApp() {
                                 if (!mine && item.role == "assistant") {
                                     Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                                         IconButton(onClick = { tts.speak(item.text, TextToSpeech.QUEUE_FLUSH, null, "chat-replay") }) { Icon(Icons.Default.VolumeUp, "Озвучить ответ") }
+                                        IconButton(onClick = { message = "Продолжи предыдущий ответ более подробно." }) { Icon(Icons.Default.PlayArrow, "Продолжить ответ") }
+                                        IconButton(onClick = { val lastQuestion = messages.lastOrNull { it.role == "user" }?.text.orEmpty(); message = "Предложи другой вариант ответа на вопрос: " + lastQuestion }) { Icon(Icons.Default.Refresh, "Другой вариант ответа") }
                                     }
                                 }
                             }
@@ -256,7 +268,10 @@ private fun ChatGPTProApp() {
             dark = dark, freeKey = freeKey, openAiKey = openAiKey, speakAnswers = speakAnswers,
             onFreeKeyChange = { freeKey = it }, onOpenAiKeyChange = { openAiKey = it },
             onDarkChange = { dark = it }, onSpeakChange = { speakAnswers = it },
+            memory = assistantMemory,
+            onMemoryChange = { assistantMemory = it },
             onSave = {
+                context.getSharedPreferences("chat_preferences", 0).edit().putBoolean("speak_answers", speakAnswers).putString("assistant_memory", assistantMemory.trim()).apply()
                 SecureStore.put(context, "free_key", freeKey.trim())
                 SecureStore.put(context, "openai_key", openAiKey.trim())
                 SecureStore.put(context, "speak_answers", speakAnswers.toString())
@@ -325,9 +340,9 @@ private fun startSpeechRecognition(context: android.content.Context, onText: (St
 
 @Composable
 private fun ProviderSettingsDialog(
-    dark: Boolean, freeKey: String, openAiKey: String, speakAnswers: Boolean,
+    dark: Boolean, freeKey: String, openAiKey: String, speakAnswers: Boolean, memory: String,
     onFreeKeyChange: (String) -> Unit, onOpenAiKeyChange: (String) -> Unit,
-    onDarkChange: (Boolean) -> Unit, onSpeakChange: (Boolean) -> Unit,
+    onDarkChange: (Boolean) -> Unit, onSpeakChange: (Boolean) -> Unit, onMemoryChange: (String) -> Unit,
     onSave: () -> Unit, onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -340,6 +355,8 @@ private fun ProviderSettingsDialog(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Озвучивать ответы", Modifier.weight(1f)); Switch(checked = speakAnswers, onCheckedChange = onSpeakChange)
                 }
+                OutlinedTextField(value = memory, onValueChange = onMemoryChange, modifier = Modifier.fillMaxWidth(), label = { Text("Память помощника") }, minLines = 2, placeholder = { Text("Например: отвечай по-русски и кратко") })
+                Text("Эти заметки хранятся только на телефоне и добавляются к запросам.", style = MaterialTheme.typography.bodySmall)
                 Text("Бесплатный режим — Groq API", fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(value = freeKey, onValueChange = onFreeKeyChange, modifier = Modifier.fillMaxWidth(), label = { Text("Groq API-ключ") }, visualTransformation = PasswordVisualTransformation(), singleLine = true)
                 Text("Ключ можно получить на console.groq.com. Бесплатная квота зависит от провайдера.", style = MaterialTheme.typography.bodySmall)
@@ -356,7 +373,7 @@ private fun ProviderSettingsDialog(
 }
 
 private object ProviderApi {
-    fun ask(mode: ProviderMode, apiKey: String, history: List<ChatMessage>): String {
+    fun ask(mode: ProviderMode, apiKey: String, history: List<ChatMessage>, memory: String = ""): String {
         val endpoint: String
         val model: String
         when (mode) {
@@ -364,6 +381,7 @@ private object ProviderApi {
             ProviderMode.OPENAI -> { endpoint = "https://api.openai.com/v1/chat/completions"; model = "gpt-4o-mini" }
         }
         val messageArray = JSONArray()
+        if (memory.isNotBlank()) messageArray.put(JSONObject().put("role", "system").put("content", "Память и предпочтения пользователя: " + memory.take(2000)))
         history.forEach { m ->
             val content: Any = if (m.imageData != null && mode == ProviderMode.OPENAI) {
                 JSONArray().put(JSONObject().put("type", "text").put("text", m.text))
