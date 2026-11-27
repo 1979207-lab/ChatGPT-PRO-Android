@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
 }
 
 private enum class ProviderMode { FREE, OPENAI }
-private data class ChatMessage(val role: String, val text: String)
+private data class ChatMessage(val role: String, val text: String, val imageData: String? = null)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
